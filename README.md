@@ -53,3 +53,8 @@ Keep the code in GitHub. To move, create a new Netlify site from the same reposi
 - Do not deploy the single demo index.html. Deploy this whole project, otherwise QR links will say "Page not found".
 
 
+## Latest changes
+- **Login ID for shop owners** = the card ID shown in the admin/retailer list (like `NH10001`). Typing `nh10001`, `NH-10001` or just `10001` all work. Each card row has a **Copy login** button (ID + password + link).
+- **Admin only:** add cards with **Give**, remove with **Remove** (newest empty cards of a retailer) or the **Remove** button on a single card. Removed cards are switched off and hidden, no data is deleted. Retailers and shops never see these buttons and the server refuses them.
+- **Menu / price list PDF:** in the editor, upload a PDF and its items and prices are read into the list (text PDFs only, not photos or scans). Check the list afterwards. Restaurant pages keep the cart and order button.
+- **Shop photo** (top banner) can be uploaded above the logo.

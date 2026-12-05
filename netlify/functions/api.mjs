@@ -2,7 +2,7 @@ import lib from './_lib.js';
 
 const { db, sign, verify, hash, check, enc, dec, same, genpw } = lib;
 const res = (status, body) => Response.json(body, { status });
-const ALLOWED = ['type','setup','name','tagline','hours','google','maps','phone','wa','email','upi','ig','fb','yt','web','zm','sw','li','items','color','theme','on','logo'];
+const ALLOWED = ['type','setup','name','tagline','hours','google','maps','phone','wa','email','upi','ig','fb','yt','web','zm','sw','li','items','color','theme','on','logo','cover'];
 const clean = d => {
   const o = {};
   for (const k of ALLOWED) {
@@ -11,6 +11,7 @@ const clean = d => {
     else if (k === 'on') v = Object.fromEntries(['review','items','notes','game','pay'].map(a => [a, v && v[a] ? 1 : 0]));
     else if (k === 'setup') v = !!v;
     else if (k === 'logo') v = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]{0,90000}$/.test(v || '') ? v : '';
+    else if (k === 'cover') v = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]{0,50000}$/.test(v || '') ? v : '';
     else v = String(v == null ? '' : v).slice(0, k === 'type' || k === 'theme' || k === 'color' ? 20 : 300);
     o[k] = v;
   }
@@ -25,7 +26,7 @@ const can = async (p, id) => {
   return !!data && data.retailer_id === p.id;
 };
 async function load(role, id) {
-  const cards = await pages(() => { let q = db.from('cards').select('id,retailer_id,data,scans,reviews,active,pw_enc').order('id'); if (role === 'shop') q = q.eq('id', id); if (role === 'ret') q = q.eq('retailer_id', id); return q; });
+  const cards = await pages(() => { let q = db.from('cards').select('id,retailer_id,data,scans,reviews,active,pw_enc').eq('active', true).order('id'); if (role === 'shop') q = q.eq('id', id); if (role === 'ret') q = q.eq('retailer_id', id); return q; });
   const ids = cards.map(c => c.id);
   const ocs = {};
   const ords = await pages(() => { let q = db.from('orders').select('card_id').order('id'); if (role !== 'admin') q = q.in('card_id', ids.length ? ids : ['-']); return q; });
@@ -109,19 +110,23 @@ export default async req => {
       return res(200, { review: t });
     }
     if (a === 'login') {
-      const i = String(b.loginId || '').trim().toUpperCase(), pw = String(b.password || ''); let role = null, rid = null, first = false;
-      if (i === 'ADMIN') { if (process.env.ADMIN_PASSWORD && pw === process.env.ADMIN_PASSWORD) { role = 'admin'; rid = 'admin'; } }
-      else {
-        const { data: r, error: retailerError } = await db.from('retailers').select('id,pw_hash,pw_enc').eq('id', i).maybeSingle();
-        if (retailerError) throw retailerError;
-        if (r && ((r.pw_enc && same(dec(r.pw_enc), pw)) || (r.pw_hash && check(pw, r.pw_hash)))) { role = 'ret'; rid = r.id; }
+      let i = String(b.loginId || '').trim().toUpperCase().replace(/\s+/g, ''); const pw = String(b.password || ''); let role = null, rid = null, first = false;
+      if (/^NH-?\d+$/.test(i)) i = i.replace('-', ''); else if (/^\d{4,}$/.test(i)) i = 'NH' + i;
+      const pws = [pw, pw.trim()], ok = s => pws.some(x => same(s, x)), okh = h => pws.some(x => check(x, h));
+      if (i && pw.trim()) {
+        if (i === 'ADMIN') { if (process.env.ADMIN_PASSWORD && ok(process.env.ADMIN_PASSWORD)) { role = 'admin'; rid = 'admin'; } }
         else {
-          const { data: c, error: cardError } = await db.from('cards').select('id,pw_hash,pw_enc,active').eq('id', i.toLowerCase()).maybeSingle();
-          if (cardError) throw cardError;
-          if (c && c.active && (c.pw_enc ? same(dec(c.pw_enc), pw) : c.pw_hash ? check(pw, c.pw_hash) : pw === '1234')) { role = 'shop'; rid = c.id; first = !c.pw_hash && !c.pw_enc; }
+          const { data: r, error: retailerError } = await db.from('retailers').select('id,pw_hash,pw_enc').eq('id', i).maybeSingle();
+          if (retailerError) throw retailerError;
+          if (r && ((r.pw_enc && ok(dec(r.pw_enc))) || (r.pw_hash && okh(r.pw_hash)))) { role = 'ret'; rid = r.id; }
+          else {
+            const { data: c, error: cardError } = await db.from('cards').select('id,pw_hash,pw_enc,active').eq('id', i.toLowerCase()).maybeSingle();
+            if (cardError) throw cardError;
+            if (c && c.active && (c.pw_enc ? ok(dec(c.pw_enc)) : c.pw_hash ? okh(c.pw_hash) : ok('1234'))) { role = 'shop'; rid = c.id; first = !c.pw_hash && !c.pw_enc; }
+          }
         }
       }
-      if (!role) { await new Promise(r => setTimeout(r, 1000)); return res(401, { error: 'Wrong ID or password.' }); }
+      if (!role) { await new Promise(r => setTimeout(r, 1000)); return res(401, { error: 'Wrong Login ID or password. Shop owners: use the card ID (like NH10001).' }); }
       return res(200, { token: sign({ role, id: rid }), role, id: rid, first, ...(await load(role, rid)) });
     }
     const p = verify(b.token || '');
@@ -164,6 +169,20 @@ export default async req => {
       const rows = pws.map((w, k) => ({ id: 'nh' + (Number(start) + k), retailer_id: rid, pw_enc: enc(w) }));
       const { error } = await db.from('cards').insert(rows); if (error) return res(500, { error: 'Could not create cards.' });
       return res(200, { ids: rows.map(x => x.id), pws });
+    }
+    if (a === 'removecard') {
+      const { data: c } = await db.from('cards').select('id').eq('id', id).maybeSingle(); if (!c) return res(400, { error: 'Card not found.' });
+      const { error } = await db.from('cards').update({ active: false }).eq('id', id); if (error) return res(500, { error: 'Could not remove the card.' });
+      return res(200, { ok: true });
+    }
+    if (a === 'removecards') {
+      const q = Math.min(500, Math.max(1, parseInt(b.qty) || 0)); const rid = String(b.retailerId || '');
+      const { data: rows, error: e1 } = await db.from('cards').select('id,data').eq('retailer_id', rid).eq('active', true); if (e1) return res(500, { error: 'Database error: ' + e1.message.slice(0, 160) });
+      const empty = (rows || []).filter(r => !(r.data && r.data.setup)).sort((x, y) => (+y.id.replace(/\D/g, '')) - (+x.id.replace(/\D/g, '')));
+      if (!empty.length) return res(400, { error: 'No empty cards to remove. Remove live cards one by one with their Remove button.' });
+      const ids = empty.slice(0, q).map(r => r.id);
+      const { error } = await db.from('cards').update({ active: false }).in('id', ids); if (error) return res(500, { error: 'Could not remove the cards.' });
+      return res(200, { ok: true, ids });
     }
     if (a === 'addRetailer') {
       const name = String(b.name || '').trim().slice(0, 60), pw = String(b.password || ''); if (!name || pw.length < 4) return res(400, { error: 'Enter a name and a password (4+ characters).' });
