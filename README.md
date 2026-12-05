@@ -52,3 +52,4 @@ Keep the code in GitHub. To move, create a new Netlify site from the same reposi
 - New shop cards start with password 1234, but the shop is forced to choose its own password at first login.
 - Do not deploy the single demo index.html. Deploy this whole project, otherwise QR links will say "Page not found".
 
+
